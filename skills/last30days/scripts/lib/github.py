@@ -215,6 +215,7 @@ def search_github(
     fetch_failures: List[str] = []
     raw_items: List[Dict[str, Any]] = []
     any_lane_ok = False
+    lane_failures: List[str] = []
     for qualifier in ("is:issue", "is:pull-request"):
         params = {
             "q": f"{base_q} {qualifier}",
@@ -223,11 +224,18 @@ def search_github(
             "per_page": per_page,
         }
         url = f"{SEARCH_URL}?{urllib.parse.urlencode(params)}"
+        lane_fail_before = len(fetch_failures)
         lane = _fetch_json(url, token=resolved_token, timeout=30, failure_out=fetch_failures)
         if lane is None:
+            lane_failures.append(fetch_failures[-1] if len(fetch_failures) > lane_fail_before else "unknown error")
             continue
         any_lane_ok = True
         raw_items.extend(lane.get("items") or [])
+
+    # Log partial lane failures so they're visible even when the other lane
+    # succeeds (the pipeline would otherwise report GitHub as fully OK).
+    if any_lane_ok and lane_failures:
+        _log(f"Partial lane failure: {'; '.join(lane_failures)}")
 
     if not any_lane_ok:
         envelope = {"items": [], "context": {"core": core, "from_date": from_date,
