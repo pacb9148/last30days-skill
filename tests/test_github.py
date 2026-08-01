@@ -86,8 +86,10 @@ class TestSearchGithub(unittest.TestCase):
         # Unauth requests are capped to the low-rate tier.
         self.assertLessEqual(result["context"]["count"], github.UNAUTH_COUNT_CAP)
         # The request was actually attempted without a token (no early return).
-        mock_fetch.assert_called_once()
-        self.assertIsNone(mock_fetch.call_args.kwargs.get("token"))
+        # Two calls: one for is:issue, one for is:pull-request (#916).
+        self.assertEqual(mock_fetch.call_count, 2)
+        for call_args in mock_fetch.call_args_list:
+            self.assertIsNone(call_args.kwargs.get("token"))
 
     @patch.dict("os.environ", {}, clear=True)
     @patch("subprocess.run", side_effect=FileNotFoundError)
