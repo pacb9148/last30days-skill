@@ -234,8 +234,12 @@ def search_github(
 
     # Log partial lane failures so they're visible even when the other lane
     # succeeds (the pipeline would otherwise report GitHub as fully OK).
+    # Also tag the envelope as degraded so pipeline source-health classification
+    # doesn't treat an incomplete response as fully successful.
+    partial_failure_msg = ""
     if any_lane_ok and lane_failures:
-        _log(f"Partial lane failure: {'; '.join(lane_failures)}")
+        partial_failure_msg = '; '.join(lane_failures)
+        _log(f"Partial lane failure: {partial_failure_msg}")
 
     if not any_lane_ok:
         envelope = {"items": [], "context": {"core": core, "from_date": from_date,
@@ -275,7 +279,7 @@ def search_github(
 
     _log(f"Found {len(raw_items)} issues/PRs")
 
-    return {
+    envelope = {
         "items": raw_items,
         "context": {
             "core": core,
@@ -284,6 +288,9 @@ def search_github(
             "count": count,
         },
     }
+    if partial_failure_msg:
+        envelope["degraded"] = partial_failure_msg
+    return envelope
 
 
 def parse_github_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
