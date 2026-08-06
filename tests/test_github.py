@@ -182,6 +182,19 @@ class TestSearchGithub(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]["metadata"]["is_pr"])
 
+    @patch.object(github, "_fetch_json", side_effect=[None, {"items": [{"id": 7}]}])
+    @patch.object(github, "_resolve_token", return_value="test-token")
+    def test_partial_lane_failure_tags_envelope_degraded(self, mock_token, mock_fetch):
+        """One lane fails (is:issue), the other succeeds (is:pull-request):
+        the envelope must carry a `degraded` string so pipeline source-health
+        does not report GitHub as fully OK (issue #926 review)."""
+        response = github.search_github("react", "2026-03-01", "2026-03-31")
+
+        self.assertEqual(len(response["items"]), 1)
+        self.assertNotIn("error", response)
+        self.assertIn("degraded", response)
+        self.assertTrue(response["degraded"])
+
 
 class TestParseGithubResponse(unittest.TestCase):
     """Fixture-driven parse tests: feed a synthetic search_github envelope to
