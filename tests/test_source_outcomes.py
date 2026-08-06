@@ -280,6 +280,44 @@ def test_legacy_result_uses_source_specific_outcome(source, detail, expected):
     assert artifact["_source_outcome"]["state"] == expected
 
 
+def test_degraded_envelope_maps_to_partial_outcome():
+    # GitHub's search_github tags a partial lane failure (some lanes ok, some
+    # failed) with a top-level "degraded" string instead of "error". That must
+    # surface as a PARTIAL source outcome so source-health reports it as
+    # degraded rather than fully OK (issue #926 review).
+    artifact = pipeline._result_outcome_artifact(
+        "github",
+        {"items": [{"id": 1}], "degraded": "issue lane: 403 Forbidden"},
+    )
+
+    note = artifact["_source_outcome"]
+    assert note["state"] == schema.PARTIAL
+    assert note["attempted"] is True
+    assert "issue lane: 403 Forbidden" in note["detail"]
+
+
+def test_degraded_envelope_skipped_when_error_present():
+    # When both error and degraded are set, error wins (the source did not
+    # produce usable results). The degraded field is ignored.
+    artifact = pipeline._result_outcome_artifact(
+        "github",
+        {"error": "GitHub API request failed: 403 Forbidden", "degraded": "issue lane: 403"},
+    )
+
+    # Error path takes precedence; the "forbidden" marker maps to AUTH_FAILED,
+    # not PARTIAL.
+    assert artifact["_source_outcome"]["state"] == schema.AUTH_FAILED
+    assert "Partial lane failure" not in artifact["_source_outcome"]["detail"]
+
+
+def test_clean_envelope_returns_empty_outcome():
+    artifact = pipeline._result_outcome_artifact(
+        "github", {"items": [{"id": 1}], "context": {}}
+    )
+
+    assert artifact == {}
+
+
 def test_captured_http_failure_overrides_generic_artifact_error():
     failure = http.HTTPError("HTTP 429: Too Many Requests", status_code=429)
     outcome = pipeline._resolve_stream_outcome(

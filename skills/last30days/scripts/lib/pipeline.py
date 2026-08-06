@@ -2967,28 +2967,43 @@ def _outcome_artifact(
 
 
 def _result_outcome_artifact(source: str, result: Any) -> dict[str, Any]:
-    """Convert a legacy ``{"error": ...}`` source result into typed status."""
-    if not isinstance(result, dict) or not result.get("error"):
+    """Convert a legacy ``{"error": ...}`` source result into typed status.
+
+    Also recognizes the ``degraded`` envelope field (currently emitted by the
+    GitHub adapter when some search lanes failed but others succeeded): a
+    partial lane failure must not be laundered into a fully-OK source outcome,
+    so it is mapped to ``schema.PARTIAL`` and surfaces in source-health.
+    """
+    if not isinstance(result, dict):
         return {}
-    detail = str(result["error"])
-    if source == "reddit":
-        state = reddit.classify_run_failure(detail)
-        attempted = True
-    elif source == "youtube":
-        state = youtube_yt.classify_run_failure(detail)
-        attempted = state != schema.SKIPPED_UNCONFIGURED
-    elif source == "x":
-        state = bird_x.classify_run_failure(detail)
-        attempted = True
-    elif source == "truthsocial" and detail == "Truth Social token expired":
-        state = schema.AUTH_FAILED
-        attempted = True
-    elif source == "bluesky" and "network-level block" in detail.lower():
-        state = schema.UNREACHABLE
-        attempted = True
-    else:
-        state, attempted = _classify_source_failure(SourceRunError(detail))
-    return _outcome_artifact(state, detail, attempted=attempted)
+    if result.get("error"):
+        detail = str(result["error"])
+        if source == "reddit":
+            state = reddit.classify_run_failure(detail)
+            attempted = True
+        elif source == "youtube":
+            state = youtube_yt.classify_run_failure(detail)
+            attempted = state != schema.SKIPPED_UNCONFIGURED
+        elif source == "x":
+            state = bird_x.classify_run_failure(detail)
+            attempted = True
+        elif source == "truthsocial" and detail == "Truth Social token expired":
+            state = schema.AUTH_FAILED
+            attempted = True
+        elif source == "bluesky" and "network-level block" in detail.lower():
+            state = schema.UNREACHABLE
+            attempted = True
+        else:
+            state, attempted = _classify_source_failure(SourceRunError(detail))
+        return _outcome_artifact(state, detail, attempted=attempted)
+    degraded = result.get("degraded")
+    if degraded:
+        return _outcome_artifact(
+            schema.PARTIAL,
+            f"Partial lane failure: {degraded}",
+            attempted=True,
+        )
+    return {}
 
 
 def _legacy_artifact_outcome(

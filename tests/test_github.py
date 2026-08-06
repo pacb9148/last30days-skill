@@ -86,8 +86,10 @@ class TestSearchGithub(unittest.TestCase):
         # Unauth requests are capped to the low-rate tier.
         self.assertLessEqual(result["context"]["count"], github.UNAUTH_COUNT_CAP)
         # The request was actually attempted without a token (no early return).
-        mock_fetch.assert_called_once()
-        self.assertIsNone(mock_fetch.call_args.kwargs.get("token"))
+        # Two calls: one for is:issue, one for is:pull-request (#916).
+        self.assertEqual(mock_fetch.call_count, 2)
+        for call_args in mock_fetch.call_args_list:
+            self.assertIsNone(call_args.kwargs.get("token"))
 
     @patch.dict("os.environ", {}, clear=True)
     @patch("subprocess.run", side_effect=FileNotFoundError)
@@ -179,6 +181,19 @@ class TestSearchGithub(unittest.TestCase):
         items = github.parse_github_response(response)
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]["metadata"]["is_pr"])
+
+    @patch.object(github, "_fetch_json", side_effect=[None, {"items": [{"id": 7}]}])
+    @patch.object(github, "_resolve_token", return_value="test-token")
+    def test_partial_lane_failure_tags_envelope_degraded(self, mock_token, mock_fetch):
+        """One lane fails (is:issue), the other succeeds (is:pull-request):
+        the envelope must carry a `degraded` string so pipeline source-health
+        does not report GitHub as fully OK (issue #926 review)."""
+        response = github.search_github("react", "2026-03-01", "2026-03-31")
+
+        self.assertEqual(len(response["items"]), 1)
+        self.assertNotIn("error", response)
+        self.assertIn("degraded", response)
+        self.assertTrue(response["degraded"])
 
 
 class TestParseGithubResponse(unittest.TestCase):

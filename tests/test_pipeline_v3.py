@@ -534,6 +534,64 @@ class TestPinnedGithubPersonAuthority(unittest.TestCase):
         )
 
 
+class TestGithubDegradedLaneSurfacesAsPartial(unittest.TestCase):
+    """Issue #926 review: when GitHub's search returns items but one lane
+    failed (envelope tagged `degraded`), the pipeline must record the source
+    as PARTIAL in source_status, not OK — otherwise source-health silently
+    hides the incomplete coverage."""
+
+    @patch("lib.pipeline.github.enrich_with_comments", side_effect=lambda items, **kw: items)
+    @patch("lib.pipeline.github.parse_github_response")
+    @patch("lib.pipeline.github.search_github")
+    @patch("lib.pipeline.github.resolve_token", return_value="tok")
+    def test_degraded_envelope_produces_partial_source_outcome(
+        self, mock_token, mock_search, mock_parse, mock_enrich
+    ):
+        mock_search.return_value = {
+            "items": [{"id": 1}],
+            "context": {"core": "react", "from_date": "2026-03-01",
+                        "to_date": "2026-03-31", "count": 12},
+            "degraded": "HTTP 403: rate limited or forbidden",
+        }
+        mock_parse.return_value = [
+            {
+                "source": "github",
+                "item_id": "1",
+                "title": "A bug",
+                "body": "body",
+                "url": "https://github.com/facebook/react/issues/1",
+                "date": "2026-03-15",
+                "engagement": {"reactions": 0, "comments": 0},
+                "metadata": {"is_pr": False, "labels": [], "state": "open",
+                             "comment_count": 0, "reactions": 0},
+            }
+        ]
+
+        sq = schema.SubQuery(
+            label="primary",
+            search_query="react",
+            ranking_query="react",
+            sources=["github"],
+        )
+
+        items, artifact = pipeline._retrieve_stream(
+            topic="react",
+            subquery=sq,
+            source="github",
+            config={},
+            depth="default",
+            date_range=("2026-03-01", "2026-03-31"),
+            runtime=_make_runtime(None),
+            mock=False,
+        )
+
+        self.assertEqual(1, len(items))
+        note = artifact["_source_outcome"]
+        self.assertEqual(schema.PARTIAL, note["state"])
+        self.assertIn("Partial lane failure", note["detail"])
+        self.assertTrue(note["attempted"])
+
+
 
 class TestTrustpilotNeverRetriedAsThin(unittest.TestCase):
     @patch("lib.pipeline._retrieve_stream")
